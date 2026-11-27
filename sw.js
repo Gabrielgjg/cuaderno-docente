@@ -1,4 +1,4 @@
-const CACHE = 'cuaderno-docente-v54';
+const CACHE = 'cuaderno-docente-v55';
 const SHELL = ['./', './index.html', './app.js', './admin.js', './classroom.js', './chart.umd.js', './manifest.json', './icon-192.png', './icon-512.png', './icon.svg'];
 
 self.addEventListener('install', (e) => {
