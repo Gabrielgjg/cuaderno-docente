@@ -7,7 +7,7 @@ const CONFIG = {
   // Pega aquí la URL /exec de tu implementación de Apps Script
   API_URL: 'PEGA_AQUI_TU_URL_DE_APPS_SCRIPT_/exec',
   CICLO: '2026-2027',
-  APP_VERSION: 'v54'
+  APP_VERSION: 'v55'
 };
 // Restaura la URL guardada ANTES de cualquier intento de conexión al arrancar
 (function () {
@@ -529,9 +529,15 @@ function renderCurrentView() {
   const titles = { dashboard: 'Cuaderno Docente', asistencia: 'Pase de lista', calificaciones: 'Calificaciones', diario: 'Diario docente', clase: 'Herramientas de clase', admin: 'Administración' };
   document.getElementById('viewTitle').textContent = titles[currentView];
   const fns = { dashboard: viewDashboard, asistencia: viewAsistencia, calificaciones: viewCalificaciones, diario: viewDiario, clase: viewClase, admin: viewAdmin };
-  renderContextRow();
-  document.getElementById('views').innerHTML = `<div class="view active">${fns[currentView]()}</div>`;
-  postRenderHooks();
+  try {
+    renderContextRow();
+    document.getElementById('views').innerHTML = `<div class="view active">${fns[currentView]()}</div>`;
+    postRenderHooks();
+  } catch (err) {
+    // Si algo falla al dibujar, se muestra el motivo en pantalla (en vez de dejarla en blanco)
+    console.error(err);
+    document.getElementById('views').innerHTML = `<div class="view active"><div class="card" style="border-color:var(--danger);"><h3 style="color:var(--danger);margin-top:0;">Algo falló al dibujar esta pantalla</h3><p class="muted">Tus datos no se han perdido. Mándame una captura de este texto:</p><pre style="white-space:pre-wrap;font-size:.75rem;">${esc(String(err && err.stack || err)).slice(0, 700)}</pre></div></div>`;
+  }
 }
 
 function renderContextRow() {
