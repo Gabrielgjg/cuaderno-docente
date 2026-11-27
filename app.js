@@ -7,7 +7,7 @@ const CONFIG = {
   // Pega aquí la URL /exec de tu implementación de Apps Script
   API_URL: 'PEGA_AQUI_TU_URL_DE_APPS_SCRIPT_/exec',
   CICLO: '2026-2027',
-  APP_VERSION: 'v53'
+  APP_VERSION: 'v54'
 };
 // Restaura la URL guardada ANTES de cualquier intento de conexión al arrancar
 (function () {
@@ -1138,10 +1138,11 @@ function informeGrupo(grupoId, trimestre, periodo) {
     const totalAsis = asis.Presente + asis.Ausente + asis.Retardo + asis.Justificado;
     const final = acum.tieneCalif ? notaRedondeada(acum.final) : null;
     return {
-      id: a.id, nombre: a.nombre, detalle: acum.detalle, finalCrudo: acum.final, final, tieneCalif: acum.tieneCalif,
+      id: a.id, nombre: a.nombre, detalle: acum.detalle.map(d => ({ ...d, total: actividades.filter(x => x.rubro === d.rubro).length })), finalCrudo: acum.final, final, tieneCalif: acum.tieneCalif,
       calificadas: vigentes.filter(c => c.alumnoId === a.id).length, totalActividades: actividades.length,
       asis, totalAsis, pctAsis: totalAsis ? Math.round((asis.Presente / totalAsis) * 100) : null,
       incidencias: incidencias.filter(i => i.alumnoId === a.id && (!(rango && rango.inicio && rango.finAsistencia) || fechaEnRango(i.fecha, rango))).length,
+      incList: incidencias.filter(i => i.alumnoId === a.id && (!(rango && rango.inicio && rango.finAsistencia) || fechaEnRango(i.fecha, rango))).sort((x, y) => String(x.fecha).localeCompare(String(y.fecha))),
       faltan: actividades.filter(act => !celdas.has(a.id + '|' + act.id)),
       racha: rachaFaltasConsecutivas(a.id, grupoId),
       estado: final === null ? 'Sin calificar' : (final >= 6 ? 'Aprobado' : 'Reprobado')
@@ -1203,6 +1204,23 @@ function viewInforme() {
         <button class="btn small ghost" onclick="informeAbierto=false; renderCurrentView();">← Panorama</button>
         <button class="btn small" onclick="window.print()">Imprimir / PDF</button>
       </div>
+      <div class="card-flat no-print" style="margin-bottom:8px;">
+        <div class="row" style="gap:10px; flex-wrap:wrap; align-items:center;">
+          <label>Al imprimir:
+            <select onchange="fichasModo=this.value; renderCurrentView();">
+              <option value="no" ${fichasModo === 'no' ? 'selected' : ''}>Solo informe del grupo</option>
+              <option value="con" ${fichasModo === 'con' ? 'selected' : ''}>Informe + fichas por alumno</option>
+              <option value="solo" ${fichasModo === 'solo' ? 'selected' : ''}>Solo fichas por alumno</option>
+            </select></label>
+          ${fichasModo !== 'no' ? `<label>Incidencias:
+            <select onchange="fichasIncDetalle=this.value; renderCurrentView();">
+              <option value="desc" ${fichasIncDetalle === 'desc' ? 'selected' : ''}>Tipo, fecha y descripción</option>
+              <option value="tipo" ${fichasIncDetalle === 'tipo' ? 'selected' : ''}>Solo tipo y fecha (para familias)</option>
+            </select></label>
+            <label><input type="checkbox" ${fichasFrase ? 'checked' : ''} onchange="fichasFrase=this.checked; renderCurrentView();"> Frase de situación</label>` : ''}
+        </div>
+      </div>
+      <div class="${fichasModo === 'solo' ? 'no-print' : ''}">
       <div class="informe-cabecera">
         <h2 style="margin:0;">Informe de ${periodo ? 'parcial' : 'trimestre'}</h2>
         <p style="margin:2px 0;"><strong>${esc(grupo.escuela)} · ${esc(grupo.grado)}${esc(grupo.grupo)} · ${esc(grupo.asignatura)}</strong></p>
@@ -1233,7 +1251,52 @@ function viewInforme() {
         ${inf.pendientes.map(p => `<details style="margin-top:6px;"><summary><strong>${esc(p.nombre)}</strong> · faltan ${p.faltan.length}</summary>
           <ul style="margin:4px 0 4px 18px;">${p.faltan.map(a => `<li>${esc(a.nombre)} <span class="muted">(${esc(a.rubro)} · ${fmtFechaCorta(a.fecha)})</span></li>`).join('')}</ul></details>`).join('')}
       </div>
+      </div>
+      ${fichasModo !== 'no' ? htmlFichas(inf) : ''}
     </div>`;
+}
+
+/* ---------- Fichas por alumno (5 por hoja carta vertical) ---------- */
+let fichasModo = 'no', fichasIncDetalle = 'desc', fichasFrase = true;
+function fraseSituacion(f, periodo) {
+  if (f.final === null) return 'Sin calificaciones capturadas en este periodo.';
+  const p = [];
+  const acum = fmtNota(f.finalCrudo);
+  p.push(periodo ? `Acumulado de ${acum}` : (f.estado === 'Aprobado' ? `Aprobado con ${acum}` : `Reprobado con ${acum}`));
+  p.push(`${f.calificadas} de ${f.totalActividades} actividades calificadas`);
+  if (f.pctAsis !== null) p.push(`asistencia del ${f.pctAsis}%`);
+  if (f.racha >= 3) p.push(`${f.racha} faltas seguidas`);
+  if (f.incidencias) p.push(f.incidencias === 1 ? '1 incidencia' : `${f.incidencias} incidencias`);
+  const bajos = f.detalle.filter(d => d.n && d.promedio < 6).map(d => d.rubro);
+  let t = p.join(', ') + '.';
+  if (bajos.length) t += ` Por atender: ${bajos.join(', ')}.`;
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+function htmlFicha(f, inf) {
+  const periodo = inf.periodo, g = inf.grupo;
+  const rub = f.detalle.map(d => `<div class="fi-rub"><span class="fi-rn">${esc(d.rubro)} <em>${esc(String(d.porcentaje))}%</em></span><b>${d.n ? fmtNota(d.promedio) : '—'}</b><span class="fi-ent">${d.n}/${d.total}</span></div>`).join('');
+  const maxInc = fichasIncDetalle === 'desc' ? 2 : 3;
+  const incs = f.incList.slice(0, maxInc).map(i => `<li><b>${esc(i.tipo)}</b> · ${fmtFechaCorta(i.fecha)}${fichasIncDetalle === 'desc' ? ` — ${esc(String(i.descripcion || '').slice(0, 30))}${String(i.descripcion || '').length > 30 ? '…' : ''}` : ''}</li>`).join('');
+  const mas = f.incList.length > maxInc ? `<li>+${f.incList.length - maxInc} más</li>` : '';
+  const a = f.asis;
+  return `<section class="ficha">
+    <div class="fi-cab"><div><strong>${esc(f.nombre)}</strong><span class="fi-sub">${esc(g.grado)}${esc(g.grupo)} · ${esc(g.asignatura)} · ${esc(inf.trimestre)}${periodo ? ' · ' + esc(periodo.nombre) : ''}</span></div>
+      <div class="fi-final ${f.estado === 'Reprobado' && !periodo ? 'bad' : ''}"><small>${periodo ? 'Acumulado' : 'Final'}</small>${f.final === null ? '—' : f.final.toFixed(1)}</div></div>
+    <div class="fi-cuerpo">
+      <div class="fi-col"><div class="fi-tit">Por rubro <span>calif. · entregas</span></div>${rub || '<div class="muted">Sin encuadre</div>'}</div>
+      <div class="fi-col"><div class="fi-tit">Asistencia ${f.pctAsis === null ? '' : `<span>${f.pctAsis}%</span>`}</div>
+        <div class="fi-asis">Presente ${a.Presente} · Faltas ${a.Ausente} · Retardos ${a.Retardo} · Justif. ${a.Justificado}</div>
+        <div class="fi-tit" style="margin-top:4px;">Incidencias <span>${f.incidencias}</span></div>
+        ${incs || mas ? `<ul class="fi-inc">${incs}${mas}</ul>` : '<div class="fi-asis">Sin incidencias en el periodo.</div>'}</div>
+    </div>
+    ${fichasFrase ? `<div class="fi-frase">${esc(fraseSituacion(f, periodo))}</div>` : ''}
+  </section>`;
+}
+function htmlFichas(inf) {
+  return `<div class="fichas-bloque ${fichasModo === 'solo' ? 'solo' : ''}">
+    <h3 class="no-print" style="margin:14px 0 6px;">Fichas por alumno (vista previa)</h3>
+    <div class="fichas-grid">${inf.filas.map(f => htmlFicha(f, inf)).join('') || '<p class="muted">Sin alumnos.</p>'}</div>
+  </div>`;
 }
 
 // Un solo redondeo para MOSTRAR y para decidir aprobado/reprobado (antes 5.96 se mostraba 6.0 pero contaba como reprobado)
